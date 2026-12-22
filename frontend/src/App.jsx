@@ -1,122 +1,187 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState, useEffect, useRef } from "react";
+import { Menu, CalendarDays } from "lucide-react";
 
-function App() {
-  const [count, setCount] = useState(0)
+import Sidebar from "./components/Sidebar";
+import ChatMessage from "./components/ChatMessage";
+import ChatInput from "./components/ChatInput";
+import WelcomeScreen from "./components/WelcomeScreen";
+import LoadingIndicator from "./components/LoadingIndicator";
+
+import {
+  sendMessage,
+  checkHealth,
+} from "./services/calendarApi";
+
+const App = () => {
+  const [messages, setMessages] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [connected, setConnected] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const bottomRef = useRef(null);
+  const requestInProgress = useRef(false);
+
+  useEffect(() => {
+    const getHealth = async () => {
+      try {
+        const response = await checkHealth();
+
+        setConnected(response.status === "healthy");
+      } catch {
+        setConnected(false);
+      }
+    };
+
+    getHealth();
+
+    const interval = setInterval(getHealth, 30000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({
+      behavior: "smooth",
+    });
+  }, [messages, loading]);
+
+  const handleSend = async (content) => {
+    if (requestInProgress.current || !content.trim()) return;
+
+    requestInProgress.current = true;
+
+    const userMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content,
+    };
+
+    setMessages((previous) => [...previous, userMessage]);
+    setLoading(true);
+
+    try {
+      const response = await sendMessage(content, timezone);
+
+      const assistantMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: response.message,
+        success: response.success,
+        tools: response.tools_executed || [],
+        data: response.data || [],
+      };
+
+      setMessages((previous) => [
+        ...previous,
+        assistantMessage,
+      ]);
+
+      setConnected(true);
+    } catch (error) {
+      let errorMessage = "Unable to process your request.";
+
+      if (!error.response) {
+        errorMessage =
+          "Could not reach the backend or the request timed out. Check your calendar before retrying any scheduling operation.";
+      } else if (typeof error.response.data?.detail === "string") {
+        errorMessage = error.response.data.detail;
+      } else if (error.response.status === 422) {
+        errorMessage = "Invalid request. Please check your input.";
+      }
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: errorMessage,
+          success: false,
+          tools: [],
+          data: [],
+        },
+      ]);
+    } finally {
+      requestInProgress.current = false;
+      setLoading(false);
+    }
+  };
+
+  const handleNewChat = () => {
+    if (requestInProgress.current) return;
+
+    setMessages([]);
+    setSidebarOpen(false);
+  };
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="app-layout">
+      {sidebarOpen && (
+        <div
+          className="sidebar-overlay"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
-      <div className="ticks"></div>
+      <Sidebar
+        onNewChat={handleNewChat}
+        timezone={timezone}
+        setTimezone={setTimezone}
+        connected={connected}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
+      <main className="main-panel">
+        <header className="header">
+          <div className="header-left">
+            <button
+              className="icon-button mobile-menu"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open sidebar"
+            >
+              <Menu size={23} />
+            </button>
+
+            <CalendarDays size={20} />
+
+            <h2>Calendar Assistant</h2>
+          </div>
+
+          <div className="agent-status">
+            <span
+              className={`status-dot ${connected ? "online" : "offline"}`}
+            />
+            {connected ? "API online" : "API offline"}
+          </div>
+        </header>
+
+        <div className="chat-scroll">
+          {messages.length === 0 ? (
+            <WelcomeScreen onSuggestion={handleSend} />
+          ) : (
+            <div className="messages">
+              {messages.map((message) => (
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                />
+              ))}
+
+              {loading && <LoadingIndicator />}
+
+              <div ref={bottomRef} />
+            </div>
+          )}
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
-}
+        <ChatInput
+          onSend={handleSend}
+          loading={loading}
+        />
+      </main>
+    </div>
+  );
+};
 
-export default App
+export default App;
