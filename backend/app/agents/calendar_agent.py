@@ -8,6 +8,9 @@ from app.config import GOOGLE_API_KEY, LLM_MODEL
 from app.tools.calendar_tools import calendar_tools
 from app.agents.prompts import SYSTEM_PROMPT
 
+import json
+from langchain_core.messages import ToolMessage
+
 
 model = ChatGoogleGenerativeAI(
     model=LLM_MODEL,
@@ -21,7 +24,6 @@ agent = create_agent(
     tools=calendar_tools,
     system_prompt=SYSTEM_PROMPT
 )
-
 
 def run_agent(
     message: str,
@@ -45,4 +47,40 @@ def run_agent(
         ]
     })
 
-    return result
+    messages = result["messages"]
+
+    tools_executed = []
+    data = []
+    success = True
+
+    for msg in messages:
+
+        if isinstance(msg, ToolMessage):
+
+            tools_executed.append(msg.name)
+
+            try:
+                output = json.loads(msg.content)
+            except (ValueError, TypeError):
+                output = msg.content
+
+            data.append({
+                "tool": msg.name,
+                "output": output
+            })
+
+            if msg.status == "error":
+                success = False
+
+            if isinstance(output, dict):
+                if output.get("success") is False:
+                    success = False
+
+    final_message = messages[-1].text
+
+    return {
+        "success": success,
+        "message": final_message,
+        "data": data,
+        "tools_executed": tools_executed
+    }
